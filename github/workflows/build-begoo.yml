@@ -1,0 +1,62 @@
+name: Build begoo APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip begoo-android.zip
+        run: |
+          rm -rf build-src
+          mkdir -p build-src
+          unzip -o begoo-android.zip -d build-src
+          cd build-src/begoo-android
+          pwd
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Rust & Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Clone & build tinyasr (arm64-v8a staticlib)
+        run: |
+          git clone --depth 1 https://github.com/dkaraush/tinyasr.git /tmp/tinyasr
+          cd /tmp/tinyasr
+          cargo ndk -t arm64-v8a build --release --features c-api
+          mkdir -p "${{ github.workspace }}/build-src/begoo-android/app/src/main/cpp/prebuilt/arm64-v8a"
+          cp target/aarch64-linux-android/release/libtinyasr.a "${{ github.workspace }}/build-src/begoo-android/app/src/main/cpp/prebuilt/arm64-v8a/"
+          cp include/tinyasr.h "${{ github.workspace }}/build-src/begoo-android/app/src/main/cpp/"
+          cp include/tinylid.h "${{ github.workspace }}/build-src/begoo-android/app/src/main/cpp/" || true
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build Debug APK
+        working-directory: build-src/begoo-android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: begoo-debug-apk
+          path: build-src/begoo-android/app/build/outputs/apk/debug/app-debug.apk
